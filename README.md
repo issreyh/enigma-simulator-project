@@ -63,3 +63,30 @@ python -m unittest -v test_enigma_public_simplified.py
 python enigma_starter_simplified.py
 ```
 
+# Phase 2: Bombe Simulator
+
+Phase 2 includes:
+- `bombe_starter_simplified.py` - code that complete all TODO 
+- `test_bombe_public_simplified.py`
+
+## Run
+
+```bash
+python -m doctest -v bombe_starter_simplified.py
+python -m unittest -v test_bombe_public_simplified.py
+python bombe_starter_simplified.py
+python test_bombe_public_simplified.py
+```
+
+## Limitations
+
+-   All ring settings are fixed at `A`.
+-   Only rotors I, II, and III and Reflector B are included.
+-   The Phase 2 core is a pedagogical rotor-only model.
+-   The Bombe-inspired propagation is partial and depends on a guessed
+    plugboard partner.
+-   A partial stop does not establish that all plugboard connections are
+    known.
+-   Results are limited to the simplified model implemented in these
+    files, they should not be treated as historical Bombe results or
+    modern cryptographic security.
