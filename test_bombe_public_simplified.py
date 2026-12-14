@@ -80,6 +80,41 @@ class TestBombePublic(unittest.TestCase):
         wrong = checker.check(ORDER, 'AAA', ())
         self.assertFalse(wrong['matches_crib'])
 
+    # Additional test 1
+    def test_invalid_empty_crib(self):
+        with self.assertRaises(ValueError):
+            BombeSimulator('ABCDEF', '')
+    # 2
+    def test_contradictory_assignment(self):
+        attack = BombeSimulator('QAZB', 'HI')
+        menu = attack.menu(1)
+
+        # A is assigned to B, then a conflicting hypothesis
+        # is supplied for the same letter.
+        from bombe_starter_simplified import _assign
+
+        mapping = {}
+        _assign(mapping, 'A', 'B')
+
+        with self.assertRaises(ValueError):
+            _assign(mapping, 'A', 'C')
+
+    # 3
+    def test_false_positive_candidate(self):
+        plaintext = 'HELLOWORLD'
+        ciphertext = make_machine(
+            positions='ABC'
+        ).process_text(plaintext)
+
+        checker = CandidateChecker(ciphertext, plaintext, 0)
+
+        # Correct candidate should match.
+        correct = checker.check(ORDER, 'ABC', ())
+        self.assertTrue(correct['matches_crib'])
+
+        # Incorrect candidate should not match.
+        incorrect = checker.check(ORDER, 'AAA', ())
+        self.assertFalse(incorrect['matches_crib'])
 
 if __name__=='__main__':
     unittest.main()

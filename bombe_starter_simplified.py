@@ -23,7 +23,7 @@ from itertools import permutations, product
 
 from enigma_starter_simplified import (
     ALPHABET, ROTOR_SPECS, REFLECTOR_B,
-    Rotor, Reflector, make_machine,
+    Rotor, Reflector, make_machine, _index
 )
 
 
@@ -49,8 +49,16 @@ def crib_alignments(ciphertext: str, crib: str) -> list[int]:
     # TODO 1: Slide the crib over the ciphertext. Discard every offset
     # with any plaintext/ciphertext letter collision (Enigma never
     # enciphers a letter to itself). Return sorted zero-based offsets.
-    raise NotImplementedError('TODO 1: crib_alignments')
-
+    if len(crib) > len(ciphertext):
+        return []
+    max_offset = len(ciphertext) - len(crib)
+    valid_offset = [x for x in range(max_offset + 1)]
+    for offset in range(max_offset + 1):
+        for i in range(len(crib)):
+            if crib[i] == ciphertext[i+offset]:
+                valid_offset.remove(offset)
+                break
+    return valid_offset
 
 class CribMenu:
     """A crib aligned against intercepted ciphertext, stored as letter edges.
@@ -89,12 +97,20 @@ class CribMenu:
     def degrees(self) -> dict[str, int]:
         """Count incident edges; a repeated letter may make a useful test letter."""
         # TODO 2: Return the incident edge count for each letter.
-        raise NotImplementedError('TODO 2: CribMenu.degrees')
+        degree = {}
+        for e in self.edges:
+            p, c = e[1], e[2]
+            degree[p] = degree.get(p, 0) + 1
+            degree[c] = degree.get(c, 0) + 1
+        return degree
 
     def suggested_test_letter(self) -> str:
         """Choose a frequently occurring letter in the menu (ties alphabetical)."""
         # TODO 2: Prefer the highest-degree letter; alphabetically on ties.
-        raise NotImplementedError('TODO 2: suggested_test_letter')
+        degree = self.degrees()
+        if not degree:
+            return None
+        return min(degree.items(), key=lambda item: (-item[1], item[0]))[0]
 
 
 def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -> list[tuple[int, ...]]:
@@ -104,13 +120,44 @@ def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -
     It reuses Phase 1's public Rotor interface, not private machine fields.
     """
     # TODO 4: Construct three Phase 1 Rotor objects and a Reflector.
+    
+    rotors = []
+    for name, position in zip(order, positions):
+        wiring, notch = ROTOR_SPECS[name]
+        rotors.append(Rotor(name, wiring, notch, position))
+
+    left, middle, right = rotors
+    reflector = Reflector(REFLECTOR_B)
+    tables = []
     # For i in range(last_index + 1):
+    for i in range(last_index + 1):
     #   * check notch states BEFORE movement
+        if middle.at_notch:
     #   * advance the necessary rotors
-    #   * for every contact x=0..25, calculate rotor-only transformation
-    #     R_i(x) using forward rotor trip, reflector, backward rotor trip
+            left.advance()
+
+        if middle.at_notch or right.at_notch:
+            middle.advance()
+
+        right.advance()
+        permutation = []
+        #   * for every contact x=0..25, calculate rotor-only transformation
+        for x in range(26):
+        #     R_i(x) using forward rotor trip, reflector, backward rotor trip
+            signal = right.forward(x)
+            signal = middle.forward(signal)
+            signal = left.forward(signal)
+
+            signal = reflector.reflect(signal)
+
+            signal = left.backward(signal)
+            signal = middle.backward(signal)
+            signal = right.backward(signal)
+
+            permutation.append(signal)
+        tables.append(tuple(permutation))
     # Return a list of length last_index+1, each a tuple of 26 indices.
-    raise NotImplementedError('TODO 4: _core_tables')
+    return tables
 
 
 def _assign(mapping: dict[str, str], a: str, b: str) -> bool:
@@ -169,7 +216,25 @@ class BombeSimulator:
         # Decrypt from index 0, since stepping before the crib still matters.
         # Return ALL matches as (order_tuple, windows, offset), in exploration
         # order, not just the first match.
-        raise NotImplementedError('TODO 3: search_no_plugboard')
+        if orders is None:
+            orders = permutations(tuple(ROTOR_SPECS.keys()), 3)
+        if positions is None:
+            positions = ("".join(p) for p in product(ALPHABET, repeat=3))
+        if offsets is None:
+            offsets = crib_alignments(self.ciphertext, self.crib)
+        else:
+            max_offset = len(self.ciphertext) - len(self.crib)
+            offsets = [o for o in offsets if 0 <= o <= max_offset]
+        matches = []
+        for order in orders:
+            order = tuple(order)
+            for window in positions:
+                for offset in offsets:
+                    machine = make_machine(positions=window, order=order, pairs=())
+                    decoded_prefix = machine.process_text(self.ciphertext[:offset+len(self.crib)])
+                    if decoded_prefix[offset:] == self.crib:
+                        matches.append((order, window, offset))
+        return matches
 
     def propagate(self, menu: CribMenu, order: tuple[str, str, str], positions: str,
                   test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
@@ -184,13 +249,70 @@ class BombeSimulator:
         """
         # TODO 5: Build rotor-only permutation tables with _core_tables.
         # Let S be the unknown reciprocal plugboard, R_i the rotor+reflector
+        mapping = {}
+        _assign(mapping, test_letter.upper(), guessed_partner.upper())
         # core at absolute index i: S(C_i) = R_i(S(P_i)).
+        last_index = max(index for index, _, _ in menu.edges)
+        tables = _core_tables(order, positions, last_index)
+
+        inverse_tables = []
+        for table in tables:
+            inverse = [0] * 26
+            for x, y in enumerate(table):
+                inverse[y] = x
+            inverse_tables.append(tuple(inverse))
+
+        changed = True
+        while changed:
+            changed = False
+            for ab_index, plaintext, cipher in menu.edges:
+                rotor = tables[ab_index]
+                inverse = inverse_tables[ab_index]
+                p_known = plaintext in mapping
+                c_known = cipher in mapping
         # Begin with S(test_letter)=guessed_partner and its reciprocal.
+                if p_known:
+                    expected = ALPHABET[rotor[_index(mapping[plaintext])]]
+                    if _assign(mapping, cipher, expected):
+                        changed = True
+                if c_known:
+                    expected = ALPHABET[inverse[_index(mapping[cipher])]]
+                    if _assign(mapping, plaintext, expected):
+                        changed = True
         # Propagate until nothing new is learned. Contradictions must raise
         # ValueError. Reject > max_pairs nontrivial swaps.
+        if _pair_count(mapping) > max_pairs:
+            raise ValueError("Too many plugboard pairs")
         # Return partial mapping, pair list, fixed letters, and counts of
         # checked / unresolved menu edges (see instructor specification).
-        raise NotImplementedError('TODO 5: BombeSimulator.propagate')
+        checked_edges = 0
+        unresolved_edges = 0
+        for index, plaintext, ciphertext in menu.edges:
+            if plaintext in mapping and ciphertext in mapping:
+                expected = tables[index][_index(mapping[plaintext])]
+
+                if expected != _index(mapping[ciphertext]):
+                    raise ValueError("Contradictory menu constraint")
+
+                checked_edges += 1
+            else:
+                unresolved_edges += 1
+        pairs = tuple(sorted(a + b for a, b in mapping.items() if a < b))
+        fixed_letters = tuple(sorted(letter for letter, partner in mapping.items() 
+                                     if letter == partner))
+        return {
+            "mapping": dict(mapping),
+            "pairs": pairs,
+            "fixed_letters": fixed_letters,
+            "checked_edges": checked_edges,
+            "unresolved_edges": unresolved_edges,
+            "total_edges": len(menu.edges),
+            "test_letter": test_letter,
+            "guessed_partner": guessed_partner,
+            "order": tuple(order),
+            "positions": positions
+            }
+
 
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
                  positions_to_try, test_letter: str | None = None,
@@ -203,7 +325,22 @@ class BombeSimulator:
         # TODO 6: For each candidate starting window and each hypothesized
         # partner, call propagate(). Discard contradictions and report all
         # surviving partial hypotheses. Never claim they are complete keys.
-        raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
+        if test_letter is None:
+            test_letter = menu.suggested_test_letter()
+        if not test_letter:
+            return []
+
+        partners = normalize(partners)
+        stops = []
+        for positions in positions_to_try:
+            for partner in partners:
+                try:
+                    result = self.propagate(menu, order, positions, 
+                                            test_letter, partner, max_pairs)
+                    stops.append(result)
+                except ValueError:
+                    continue
+        return stops
 
 
 class CandidateChecker:
@@ -220,7 +357,28 @@ class CandidateChecker:
         # TODO 7: Build a fresh completed Phase 1 machine with ALL proposed
         # plugboard pairs, decrypt the ciphertext, and check its crib slice.
         # Return a dict matching the documented instructor interface.
-        raise NotImplementedError('TODO 7: CandidateChecker.check')
+        pairs = tuple(pairs)
+        machine = make_machine(positions=positions, order=order, pairs=pairs)
+
+        plaintext = machine.process_text(self._ciphertext)
+        offset = self.menu.offset
+        expected = self.menu.crib
+        actual = plaintext[offset:offset + len(expected)]
+
+        matches = (actual == expected)
+
+        return {
+            "order": tuple(order),
+            "positions": positions,
+            "pairs": tuple(sorted("".join(sorted(pair.upper())) for pair in pairs)),
+            "plaintext": plaintext,
+            "offset": offset,
+            "expected_crib": expected,
+            "actual_crib": actual,
+            "matches_crib": matches,
+            "final_positions": machine.positions,
+                }
+        
 
 
 def main():

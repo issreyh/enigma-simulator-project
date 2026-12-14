@@ -405,6 +405,9 @@ class EnigmaMachine:
         self._positions = left.position + middle.position + right.position
 
     @property
+    def plugboard(self):
+        return self._plugboard
+    @property
     def positions(self):
         """Read-only string of the three visible windows: left-middle-right.
 
