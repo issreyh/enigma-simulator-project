@@ -588,6 +588,11 @@ def main():
     except ValueError as error:
         print("Invalid configuration:", error)
 
+def test_round_trip():
+    settings = dict(positions="MCK", pairs=("AB", "CD", "EF"))
+    ciphertext = make_machine(**settings).process_text("ATTACK")
+    assert make_machine(**settings).process_text(ciphertext) == "ATTACK"
 
 if __name__ == "__main__":
     main()
+    test_round_trip()
